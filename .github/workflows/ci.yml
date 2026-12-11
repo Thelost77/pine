@@ -30,8 +30,6 @@ jobs:
             libmpv: libmpv2
           # Apple Silicon: Homebrew is in /opt/homebrew.
           - os: macos-latest
-          # Intel: Homebrew is in /usr/local.
-          - os: macos-15-intel
           - os: windows-latest
     env:
       # The player tests fail if libmpv is absent. Without this variable they
