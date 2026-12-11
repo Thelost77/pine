@@ -20,6 +20,9 @@ interface and [mpv](https://mpv.io/) for audio playback.
 - MPRIS media controls through the D-Bus session bus
 - Configurable playback speed, seek interval, keybindings, and colors
 - Sleep timer
+- Fallback server addresses, for example a LAN address for the times when
+  Tailscale is off
+- Log out from the command palette
 
 ## Requirements
 
@@ -68,9 +71,15 @@ spruce --version  # print the version and exit (also -v)
 The first run opens the login screen. Enter the Jellyfin server address,
 username, and password. If the address has no scheme, Spruce uses `http://`.
 
-After a successful login, Spruce stores the server address, username, user ID,
-access token, and stable device identity in the operating system's Spruce config
-directory. On Linux this is normally `~/.config/spruce/config.toml`.
+The login screen has the optional field `Fallback URLs`. Enter other addresses
+of the same server in it, separated by commas. When the connection to the
+server address does not open, Spruce uses the next address. To change the
+addresses, select `Log Out` in the command palette and log in again. `Log Out`
+deletes the access token and keeps the addresses and the username.
+
+After a successful login, Spruce stores the server address, fallback addresses
+(`server.fallback_addresses`), username, user ID, access token, and stable
+device identity in the operating system's Spruce config directory. On Linux this is normally `~/.config/spruce/config.toml`.
 
 The access token is stored as plaintext. The config directory uses mode `0700`
 and the file uses mode `0600`; local file permissions are the security boundary.

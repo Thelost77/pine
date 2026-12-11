@@ -60,6 +60,10 @@ func (m *Model) openCommandPalette() {
 			components.PaletteItem{Label: "Clear Queue", Action: components.ActionClearQueue},
 		)
 	}
+	staticItems = append(staticItems,
+		components.PaletteItem{Label: "Account", IsHeader: true},
+		components.PaletteItem{Label: "Log Out", Action: components.ActionLogout},
+	)
 	m.palette.Open(staticItems, m.contentSearchFunc())
 }
 
@@ -178,6 +182,8 @@ func (m *Model) contentSearchFunc() components.SearchFunc {
 
 func (m *Model) handlePaletteAction(action components.PaletteAction, itemID string, data any) (tea.Model, tea.Cmd) {
 	switch action {
+	case components.ActionLogout:
+		return m.logout()
 	case components.ActionGoLibrary:
 		m.screen = ScreenLibrary
 		return m, nil

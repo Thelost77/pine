@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Thelost77/pine/internal/logger"
@@ -40,7 +42,10 @@ const maxResponseSize = 50 * 1024 * 1024 // 50 MB
 
 // Client is an HTTP client for the Jellyfin API.
 type Client struct {
-	baseURL    string
+	// addresses holds the server address, then the fallback addresses.
+	addresses []string
+	// current is the index of the address that answered last.
+	current    atomic.Int32
 	token      string
 	userID     string
 	deviceName string
@@ -49,24 +54,40 @@ type Client struct {
 	httpClient *http.Client
 }
 
-// NewClient creates a new Jellyfin API client.
-func NewClient(baseURL, token, userID, deviceName, deviceID string) *Client {
+// fallbackDialTimeout limits a connection attempt of a client with fallback
+// addresses. Without it, a connection that hangs ends with the request
+// timeout, and that error does not show that the connection did not open.
+const fallbackDialTimeout = 3 * time.Second
+
+// NewClient creates a new Jellyfin API client. A request goes to a fallback
+// address only when the connection to the address before it does not open.
+func NewClient(baseURL, token, userID, deviceName, deviceID string, fallbacks ...string) *Client {
+	addresses := []string{strings.TrimRight(baseURL, "/")}
+	for _, fallback := range fallbacks {
+		if fallback = strings.TrimRight(fallback, "/"); fallback != "" {
+			addresses = append(addresses, fallback)
+		}
+	}
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+	if len(addresses) > 1 {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DialContext = (&net.Dialer{Timeout: fallbackDialTimeout}).DialContext
+		httpClient.Transport = transport
+	}
 	return &Client{
-		baseURL:    strings.TrimRight(baseURL, "/"),
+		addresses:  addresses,
 		token:      token,
 		userID:     userID,
 		deviceName: deviceName,
 		deviceID:   deviceID,
 		version:    buildinfo.Current(),
-		httpClient: &http.Client{
-			Timeout: 10 * time.Second,
-		},
+		httpClient: httpClient,
 	}
 }
 
-// BaseURL returns the configured server URL.
+// BaseURL returns the server address that answered last.
 func (c *Client) BaseURL() string {
-	return c.baseURL
+	return c.addresses[c.current.Load()]
 }
 
 // Token returns the active auth token.
@@ -103,7 +124,7 @@ func (c *Client) StreamURL(itemID, playSessionID string) string {
 	q.Set("static", "true")
 	q.Set("playSessionId", playSessionID)
 	q.Set("deviceId", c.deviceID)
-	return fmt.Sprintf("%s/Audio/%s/stream?%s", c.baseURL, itemID, q.Encode())
+	return fmt.Sprintf("%s/Audio/%s/stream?%s", c.BaseURL(), itemID, q.Encode())
 }
 
 // StreamHeaders returns the HTTP headers needed by mpv to authenticate direct streaming.
@@ -121,7 +142,7 @@ func (c *Client) DownloadAudio(ctx context.Context, itemID string, dst io.Writer
 		return 0, errors.New("download destination is nil")
 	}
 	path := fmt.Sprintf("/Items/%s/Download", url.PathEscape(itemID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL()+path, nil)
 	if err != nil {
 		return 0, fmt.Errorf("create audio download request: %w", err)
 	}
@@ -148,19 +169,56 @@ func (c *Client) DownloadAudio(ctx context.Context, itemID string, dst io.Writer
 	return written, nil
 }
 
-// do executes an authenticated HTTP request and returns the response body.
+// do executes an authenticated HTTP request and returns the response body. It
+// starts at the address that answered last. It tries the next address only
+// when the connection did not open, so the server never gets a request twice.
 func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte, error) {
-	start := time.Now()
-	var bodyReader io.Reader
+	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, fmt.Errorf("marshal request body: %w", err)
 		}
-		bodyReader = bytes.NewReader(b)
+		payload = b
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
+	first := int(c.current.Load())
+	var lastErr error
+	for i := range c.addresses {
+		index := (first + i) % len(c.addresses)
+		data, err := c.send(ctx, method, c.addresses[index], path, payload)
+		if isDialError(err) {
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			lastErr = err
+			continue
+		}
+		if index != first {
+			c.current.Store(int32(index))
+			logger.Info("server address changed", "address", c.addresses[index])
+		}
+		return data, err
+	}
+	return nil, lastErr
+}
+
+// isDialError reports whether err shows that the connection to the server did
+// not open.
+func isDialError(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
+
+// send sends one request to the server at address.
+func (c *Client) send(ctx context.Context, method, address, path string, payload []byte) ([]byte, error) {
+	start := time.Now()
+	var bodyReader io.Reader
+	if payload != nil {
+		bodyReader = bytes.NewReader(payload)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, address+path, bodyReader)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}

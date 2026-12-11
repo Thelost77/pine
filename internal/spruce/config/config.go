@@ -16,12 +16,15 @@ import (
 )
 
 type ServerConfig struct {
-	Address    string `toml:"address"`
-	Username   string `toml:"username"`
-	Token      string `toml:"token"`
-	UserID     string `toml:"user_id"`
-	DeviceName string `toml:"device_name"`
-	DeviceID   string `toml:"device_id"`
+	Address string `toml:"address"`
+	// FallbackAddresses are other addresses of the same server. The client
+	// uses them when the connection to Address does not open.
+	FallbackAddresses []string `toml:"fallback_addresses"`
+	Username          string   `toml:"username"`
+	Token             string   `toml:"token"`
+	UserID            string   `toml:"user_id"`
+	DeviceName        string   `toml:"device_name"`
+	DeviceID          string   `toml:"device_id"`
 }
 
 type PlayerConfig struct {

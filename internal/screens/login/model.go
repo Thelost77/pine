@@ -2,6 +2,7 @@ package login
 
 import (
 	"context"
+	"strings"
 
 	"github.com/Thelost77/pine/internal/abs"
 	"github.com/Thelost77/pine/internal/logger"
@@ -11,17 +12,19 @@ import (
 )
 
 const (
-	fieldServer   = 0
-	fieldUsername = 1
-	fieldPassword = 2
-	numFields     = 3
+	fieldServer    = 0
+	fieldFallbacks = 1
+	fieldUsername  = 2
+	fieldPassword  = 3
+	numFields      = 4
 )
 
 // LoginSuccessMsg is sent when authentication succeeds.
 type LoginSuccessMsg struct {
-	Token     string
-	ServerURL string
-	Username  string
+	Token        string
+	ServerURL    string
+	FallbackURLs []string
+	Username     string
 }
 
 // LoginFailedMsg is sent when authentication fails.
@@ -50,6 +53,11 @@ func New(styles ui.Styles) Model {
 	server.Focus()
 	inputs[fieldServer] = server
 
+	fallbacks := textinput.New()
+	fallbacks.Placeholder = "optional, comma-separated"
+	fallbacks.CharLimit = 1024
+	inputs[fieldFallbacks] = fallbacks
+
 	username := textinput.New()
 	username.Placeholder = "username"
 	username.CharLimit = 128
@@ -67,6 +75,14 @@ func New(styles ui.Styles) Model {
 		focused: fieldServer,
 		styles:  styles,
 	}
+}
+
+// Prefill puts the saved server address, fallback addresses, and username in
+// the form.
+func (m *Model) Prefill(serverURL string, fallbackURLs []string, username string) {
+	m.inputs[fieldServer].SetValue(serverURL)
+	m.inputs[fieldFallbacks].SetValue(strings.Join(fallbackURLs, ", "))
+	m.inputs[fieldUsername].SetValue(username)
 }
 
 // SetSize updates the terminal dimensions.
@@ -135,20 +151,33 @@ func (m *Model) updateFocus() tea.Cmd {
 // loginCmd returns a tea.Cmd that calls abs.Client.Login().
 func (m *Model) loginCmd() tea.Cmd {
 	serverURL := m.inputs[fieldServer].Value()
+	fallbackURLs := splitAddresses(m.inputs[fieldFallbacks].Value())
 	username := m.inputs[fieldUsername].Value()
 	password := m.inputs[fieldPassword].Value()
 	m.loading = true
 
 	return func() tea.Msg {
 		logger.Info("login attempt started", "server", serverURL, "username", username)
-		client := abs.NewClient(serverURL, "")
+		client := abs.NewClient(serverURL, "", fallbackURLs...)
 		token, err := client.Login(context.Background(), username, password)
 		if err != nil {
 			logger.Warn("login attempt failed", "server", serverURL, "username", username, "err", err)
 			return LoginFailedMsg{Err: err}
 		}
-		return LoginSuccessMsg{Token: token, ServerURL: serverURL, Username: username}
+		return LoginSuccessMsg{Token: token, ServerURL: serverURL, FallbackURLs: fallbackURLs, Username: username}
 	}
+}
+
+// splitAddresses returns the comma-separated addresses of value, with no
+// spaces and no empty items.
+func splitAddresses(value string) []string {
+	var addresses []string
+	for _, address := range strings.Split(value, ",") {
+		if address = strings.TrimSpace(address); address != "" {
+			addresses = append(addresses, address)
+		}
+	}
+	return addresses
 }
 
 // Focused returns the index of the currently focused field.
@@ -169,6 +198,11 @@ func (m Model) Error() error {
 // ServerURL returns the current server URL input value.
 func (m Model) ServerURL() string {
 	return m.inputs[fieldServer].Value()
+}
+
+// FallbackURLs returns the current fallback addresses input value.
+func (m Model) FallbackURLs() string {
+	return m.inputs[fieldFallbacks].Value()
 }
 
 // Username returns the current username input value.

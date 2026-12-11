@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -10,9 +11,12 @@ import (
 type Account struct {
 	ID        string
 	ServerURL string
-	Username  string
-	Token     string
-	CreatedAt time.Time
+	// FallbackURLs are other addresses of the same server. The client uses
+	// them when the connection to ServerURL does not open.
+	FallbackURLs []string
+	Username     string
+	Token        string
+	CreatedAt    time.Time
 }
 
 // SaveAccount inserts or updates an account and makes it the default. It
@@ -30,14 +34,15 @@ func (s *Store) SaveAccount(a Account) error {
 	}
 
 	_, err = tx.Exec(`
-		INSERT INTO accounts (id, server_url, username, token, is_default, created_at)
-		VALUES (?, ?, ?, ?, 1, COALESCE((SELECT created_at FROM accounts WHERE id = ?), datetime('now')))
+		INSERT INTO accounts (id, server_url, fallback_urls, username, token, is_default, created_at)
+		VALUES (?, ?, ?, ?, ?, 1, COALESCE((SELECT created_at FROM accounts WHERE id = ?), datetime('now')))
 		ON CONFLICT(id) DO UPDATE SET
-			server_url = excluded.server_url,
-			username   = excluded.username,
-			token      = excluded.token,
-			is_default = excluded.is_default
-	`, a.ID, a.ServerURL, a.Username, a.Token, a.ID)
+			server_url    = excluded.server_url,
+			fallback_urls = excluded.fallback_urls,
+			username      = excluded.username,
+			token         = excluded.token,
+			is_default    = excluded.is_default
+	`, a.ID, a.ServerURL, strings.Join(a.FallbackURLs, ","), a.Username, a.Token, a.ID)
 	if err != nil {
 		return fmt.Errorf("saving account: %w", err)
 	}
@@ -53,7 +58,7 @@ func (s *Store) SaveAccount(a Account) error {
 // pine can have more accounts, which are not the default.
 func (s *Store) GetDefaultAccount() (Account, error) {
 	row := s.DB.QueryRow(`
-		SELECT id, server_url, username, token, created_at
+		SELECT id, server_url, fallback_urls, username, token, created_at
 		FROM accounts WHERE is_default = 1 LIMIT 1
 	`)
 	return scanAccount(row)
@@ -62,10 +67,13 @@ func (s *Store) GetDefaultAccount() (Account, error) {
 // scanAccount scans a single account from a *sql.Row.
 func scanAccount(row *sql.Row) (Account, error) {
 	var a Account
-	var createdAt string
-	err := row.Scan(&a.ID, &a.ServerURL, &a.Username, &a.Token, &createdAt)
+	var fallbackURLs, createdAt string
+	err := row.Scan(&a.ID, &a.ServerURL, &fallbackURLs, &a.Username, &a.Token, &createdAt)
 	if err != nil {
 		return Account{}, fmt.Errorf("scanning account: %w", err)
+	}
+	if fallbackURLs != "" {
+		a.FallbackURLs = strings.Split(fallbackURLs, ",")
 	}
 	a.CreatedAt, _ = time.Parse("2006-01-02 15:04:05", createdAt)
 	return a, nil

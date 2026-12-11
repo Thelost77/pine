@@ -13,18 +13,20 @@ import (
 )
 
 const (
-	fieldServer   = 0
-	fieldUsername = 1
-	fieldPassword = 2
-	numFields     = 3
+	fieldServer    = 0
+	fieldFallbacks = 1
+	fieldUsername  = 2
+	fieldPassword  = 3
+	numFields      = 4
 )
 
 // LoginSuccessMsg is sent when authentication succeeds.
 type LoginSuccessMsg struct {
-	Token     string
-	ServerURL string
-	Username  string
-	UserID    string
+	Token        string
+	ServerURL    string
+	FallbackURLs []string
+	Username     string
+	UserID       string
 }
 
 // LoginFailedMsg is sent when authentication fails.
@@ -61,6 +63,11 @@ func New(styles ui.Styles) Model {
 	server.Focus()
 	inputs[fieldServer] = server
 
+	fallbacks := textinput.New()
+	fallbacks.Placeholder = "optional, comma-separated"
+	fallbacks.CharLimit = 1024
+	inputs[fieldFallbacks] = fallbacks
+
 	username := textinput.New()
 	username.Placeholder = "username"
 	username.CharLimit = 128
@@ -78,6 +85,14 @@ func New(styles ui.Styles) Model {
 		focused: fieldServer,
 		styles:  styles,
 	}
+}
+
+// Prefill puts the saved server address, fallback addresses, and username in
+// the form.
+func (m *Model) Prefill(serverURL string, fallbackURLs []string, username string) {
+	m.inputs[fieldServer].SetValue(serverURL)
+	m.inputs[fieldFallbacks].SetValue(strings.Join(fallbackURLs, ", "))
+	m.inputs[fieldUsername].SetValue(username)
 }
 
 // SetSize updates the terminal dimensions.
@@ -148,8 +163,12 @@ func (m *Model) loginCmd() tea.Cmd {
 	if serverURL == "" && m.inputs[fieldServer].Placeholder != "" {
 		serverURL = m.inputs[fieldServer].Placeholder
 	}
-	if serverURL != "" && !strings.HasPrefix(serverURL, "http://") && !strings.HasPrefix(serverURL, "https://") {
-		serverURL = "http://" + serverURL
+	serverURL = withScheme(serverURL)
+	var fallbackURLs []string
+	for _, address := range strings.Split(m.inputs[fieldFallbacks].Value(), ",") {
+		if address = strings.TrimSpace(address); address != "" {
+			fallbackURLs = append(fallbackURLs, withScheme(address))
+		}
 	}
 	username := strings.TrimSpace(m.inputs[fieldUsername].Value())
 	if username == "" {
@@ -163,19 +182,28 @@ func (m *Model) loginCmd() tea.Cmd {
 
 	return func() tea.Msg {
 		logger.Info("login attempt started", "server", serverURL, "username", username)
-		client := jellyfin.NewClient(serverURL, "", "", m.deviceName, m.deviceID)
+		client := jellyfin.NewClient(serverURL, "", "", m.deviceName, m.deviceID, fallbackURLs...)
 		resp, err := client.Login(context.Background(), username, password)
 		if err != nil {
 			logger.Warn("login attempt failed", "server", serverURL, "username", username, "err", err)
 			return LoginFailedMsg{Err: err}
 		}
 		return LoginSuccessMsg{
-			Token:     resp.AccessToken,
-			ServerURL: serverURL,
-			Username:  username,
-			UserID:    resp.User.ID,
+			Token:        resp.AccessToken,
+			ServerURL:    serverURL,
+			FallbackURLs: fallbackURLs,
+			Username:     username,
+			UserID:       resp.User.ID,
 		}
 	}
+}
+
+// withScheme returns address with http:// in front when it has no scheme.
+func withScheme(address string) string {
+	if address != "" && !strings.HasPrefix(address, "http://") && !strings.HasPrefix(address, "https://") {
+		return "http://" + address
+	}
+	return address
 }
 
 // Focused returns the index of the currently focused field.
@@ -196,6 +224,11 @@ func (m Model) Error() error {
 // ServerURL returns the current server URL input value.
 func (m Model) ServerURL() string {
 	return m.inputs[fieldServer].Value()
+}
+
+// FallbackURLs returns the current fallback addresses input value.
+func (m Model) FallbackURLs() string {
+	return m.inputs[fieldFallbacks].Value()
 }
 
 // Username returns the current username input value.

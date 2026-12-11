@@ -7,7 +7,7 @@ import (
 )
 
 var (
-	labelStyle = lipgloss.NewStyle().Width(12).Align(lipgloss.Right).MarginRight(1)
+	labelStyle = lipgloss.NewStyle().Width(13).Align(lipgloss.Right).MarginRight(1)
 	formStyle  = lipgloss.NewStyle().Padding(1, 2)
 )
 
@@ -20,6 +20,7 @@ func (m Model) View() string {
 		index int
 	}{
 		{"Server URL", fieldServer},
+		{"Fallback URLs", fieldFallbacks},
 		{"Username", fieldUsername},
 		{"Password", fieldPassword},
 	}

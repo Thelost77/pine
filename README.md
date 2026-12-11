@@ -37,6 +37,8 @@ The remaining sections describe pine. For spruce, see [docs/spruce/README.md](do
 - Delete books and podcast episodes from the server
 - Scan a library on the server from the command palette (admin users only), then reload the lists when the scan ends
 - Refresh from the command palette: clear the local cache, then load the screens and the library list again
+- Fallback server addresses, for example a LAN address for the times when Tailscale is off
+- Log out from the command palette
 - Keyboard-driven navigation
 - Configurable colors and keys, with the Everforest dark theme as the default
 - Session restore — pick up where you left off
@@ -73,11 +75,17 @@ pine --version      # print the version and exit (also -v)
 
 On first run, you'll be prompted to log in to your Audiobookshelf server.
 
+The login screen has the optional field `Fallback URLs`.
+Enter other addresses of the same server in it, separated by commas.
+When the connection to the server address does not open, pine uses the next address.
+To change the addresses, select `Log Out` in the command palette and log in again.
+`Log Out` deletes the auth token and keeps the addresses and the username.
+
 pine keeps its files in the user config directory. On Linux this is `~/.config/pine`.
 
 | File | Content |
 |------|---------|
-| `pine.db` | The server URL, the username, the auth token, the last session, and the API cache |
+| `pine.db` | The server URL, the fallback URLs, the username, the auth token, the last session, and the API cache |
 | `config.toml` | The optional configuration |
 | `pine.log` | The log. It shows why a stream did not load. |
 

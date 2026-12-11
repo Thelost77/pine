@@ -133,5 +133,15 @@ func (s *Store) migrate() error {
 		logger.Info("database migration applied", "migration", "add episode_id column")
 	}
 
+	var hasFallbackURLs bool
+	row = s.DB.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name = 'fallback_urls'`)
+	if err := row.Scan(&hasFallbackURLs); err == nil && !hasFallbackURLs {
+		if _, err := s.DB.Exec(`ALTER TABLE accounts ADD COLUMN fallback_urls TEXT NOT NULL DEFAULT ''`); err != nil {
+			logger.Error("database migration failed", "migration", "add fallback_urls column", "err", err)
+			return fmt.Errorf("migration failed: %w", err)
+		}
+		logger.Info("database migration applied", "migration", "add fallback_urls column")
+	}
+
 	return nil
 }

@@ -152,12 +152,11 @@ func New(cfg *config.Config, mpv *player.Mpv) *Model {
 	pal := components.NewPalette()
 	pal.SetStyles(styles)
 	playlistsScreen := playlists.New(styles)
-	loginScreen := login.New(styles)
-	loginScreen.SetDeviceIdentity(actualCfg.Server.DeviceName, actualCfg.Server.DeviceID)
+	loginScreen := newLoginScreen(styles, actualCfg.Server)
 	initialScreen := ScreenLogin
 	var client *jellyfin.Client
 	if hasSavedLogin(actualCfg) {
-		client = jellyfin.NewClient(actualCfg.Server.Address, actualCfg.Server.Token, actualCfg.Server.UserID, actualCfg.Server.DeviceName, actualCfg.Server.DeviceID)
+		client = jellyfin.NewClient(actualCfg.Server.Address, actualCfg.Server.Token, actualCfg.Server.UserID, actualCfg.Server.DeviceName, actualCfg.Server.DeviceID, actualCfg.Server.FallbackAddresses...)
 		playlistsScreen.SetClient(client)
 		initialScreen = ScreenLibrary
 	}
@@ -281,8 +280,38 @@ func (m *Model) fetchMusicLibrariesCmd() tea.Cmd {
 	}
 }
 
+// newLoginScreen returns the login screen with the device identity, the
+// addresses, and the username of server.
+func newLoginScreen(styles ui.Styles, server config.ServerConfig) login.Model {
+	screen := login.New(styles)
+	screen.SetDeviceIdentity(server.DeviceName, server.DeviceID)
+	screen.Prefill(server.Address, server.FallbackAddresses, server.Username)
+	return screen
+}
+
 func (m *Model) handleAuthReset(err error) (tea.Model, tea.Cmd) {
 	logger.Warn("resetting session to login screen due to error or unauthorized status", "err", err)
+	return m, tea.Batch(m.resetToLogin(), m.err.SetError(err))
+}
+
+// logout deletes the saved token and opens the login screen. The config keeps
+// the addresses and the username, which fill the login form.
+func (m *Model) logout() (tea.Model, tea.Cmd) {
+	logger.Info("logout")
+	var errCmd tea.Cmd
+	if m.cfg != nil {
+		m.cfg.Server.Token = ""
+		m.cfg.Server.UserID = ""
+		if err := config.Save(filepath.Join(config.ConfigDir(), "config.toml"), *m.cfg); err != nil {
+			errCmd = m.err.SetError(fmt.Errorf("failed to save config: %w", err))
+		}
+	}
+	return m, tea.Batch(m.resetToLogin(), errCmd)
+}
+
+// resetToLogin stops the playback, clears the queue and the client, and opens
+// the login screen.
+func (m *Model) resetToLogin() tea.Cmd {
 	var stopCmd tea.Cmd
 	if m.isSubliminalActive() {
 		var subliminalStop tea.Cmd
@@ -314,8 +343,14 @@ func (m *Model) handleAuthReset(err error) (tea.Model, tea.Cmd) {
 	m.playlistsScreen = playlists.New(m.styles)
 	m.syncQueueScreen()
 	m.client = nil
+	server := config.ServerConfig{}
+	if m.cfg != nil {
+		server = m.cfg.Server
+	}
+	m.loginScreen = newLoginScreen(m.styles, server)
+	m.loginScreen.SetSize(normalizeViewWidth(m.width), m.screenHeight())
 	m.screen = ScreenLogin
-	return m, tea.Batch(stopCmd, m.err.SetError(err), m.loginScreen.Init())
+	return tea.Batch(stopCmd, m.loginScreen.Init())
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -554,6 +589,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var errCmd tea.Cmd
 		if m.cfg != nil {
 			m.cfg.Server.Address = msg.ServerURL
+			m.cfg.Server.FallbackAddresses = msg.FallbackURLs
 			m.cfg.Server.Username = msg.Username
 			m.cfg.Server.Token = msg.Token
 			m.cfg.Server.UserID = msg.UserID
@@ -566,7 +602,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			deviceName = m.cfg.Server.DeviceName
 			deviceID = m.cfg.Server.DeviceID
 		}
-		m.client = jellyfin.NewClient(msg.ServerURL, msg.Token, msg.UserID, deviceName, deviceID)
+		m.client = jellyfin.NewClient(msg.ServerURL, msg.Token, msg.UserID, deviceName, deviceID, msg.FallbackURLs...)
 		m.playlistsScreen.SetClient(m.client)
 		var cmd tea.Cmd
 		m.loginScreen, cmd = m.loginScreen.Update(msg)

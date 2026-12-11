@@ -3,8 +3,10 @@ package login
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,22 +47,12 @@ func TestInitialFocus(t *testing.T) {
 func TestTabCyclesFocus(t *testing.T) {
 	m := newTestModel()
 
-	// Tab: server → username
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
-	if m.Focused() != fieldUsername {
-		t.Errorf("after 1 tab: expected focus %d, got %d", fieldUsername, m.Focused())
-	}
-
-	// Tab: username → password
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
-	if m.Focused() != fieldPassword {
-		t.Errorf("after 2 tabs: expected focus %d, got %d", fieldPassword, m.Focused())
-	}
-
-	// Tab: password → server (wraps)
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
-	if m.Focused() != fieldServer {
-		t.Errorf("after 3 tabs: expected focus %d (wrap), got %d", fieldServer, m.Focused())
+	// Tab: server → fallbacks → username → password → server (wraps)
+	for i, want := range []int{fieldFallbacks, fieldUsername, fieldPassword, fieldServer} {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+		if m.Focused() != want {
+			t.Errorf("after %d tabs: expected focus %d, got %d", i+1, want, m.Focused())
+		}
 	}
 }
 
@@ -169,16 +161,12 @@ func TestEnterOnPasswordFieldTriggersLogin(t *testing.T) {
 func TestEnterOnNonPasswordAdvancesFocus(t *testing.T) {
 	m := newTestModel()
 
-	// Enter on server field should move to username
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if m.Focused() != fieldUsername {
-		t.Errorf("enter on server should advance to username, got %d", m.Focused())
-	}
-
-	// Enter on username field should move to password
-	m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if m.Focused() != fieldPassword {
-		t.Errorf("enter on username should advance to password, got %d", m.Focused())
+	// Enter on server → fallbacks → username → password
+	for i, want := range []int{fieldFallbacks, fieldUsername, fieldPassword} {
+		m, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		if m.Focused() != want {
+			t.Errorf("after %d enters: expected focus %d, got %d", i+1, want, m.Focused())
+		}
 	}
 }
 
@@ -283,6 +271,61 @@ func TestLoginSuccessWithMockServer(t *testing.T) {
 	}
 }
 
+// TestLoginUsesFallbackURL verifies that a login reaches the server through a
+// fallback address when the connection to the server address does not open.
+func TestLoginUsesFallbackURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(abs.LoginResponse{User: abs.LoginUser{ID: "usr1", Username: "alice", Token: "jwt-token-abc"}})
+	}))
+	defer srv.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	closedURL := "http://" + listener.Addr().String()
+	_ = listener.Close()
+
+	m := newTestModel()
+	m = typeString(m, closedURL)
+	m = tabTo(m, fieldFallbacks)
+	m = typeString(m, " "+srv.URL+" , ")
+	m = tabTo(m, fieldUsername)
+	m = typeString(m, "alice")
+	m = tabTo(m, fieldPassword)
+	m = typeString(m, "correct")
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+
+	msg := cmd()
+	successMsg, ok := msg.(LoginSuccessMsg)
+	if !ok {
+		t.Fatalf("expected LoginSuccessMsg, got %T: %v", msg, msg)
+	}
+	if successMsg.ServerURL != closedURL {
+		t.Errorf("server URL = %q, want %q", successMsg.ServerURL, closedURL)
+	}
+	if want := []string{srv.URL}; !slices.Equal(successMsg.FallbackURLs, want) {
+		t.Errorf("fallback URLs = %q, want %q", successMsg.FallbackURLs, want)
+	}
+}
+
+func TestPrefillShowsSavedValues(t *testing.T) {
+	m := newTestModel()
+	m.Prefill("https://abs.example.ts.net", []string{"http://192.168.1.10:13378", "http://nas.local"}, "alice")
+
+	if got := m.ServerURL(); got != "https://abs.example.ts.net" {
+		t.Errorf("server = %q", got)
+	}
+	if got := m.FallbackURLs(); got != "http://192.168.1.10:13378, http://nas.local" {
+		t.Errorf("fallback URLs = %q", got)
+	}
+	if got := m.Username(); got != "alice" {
+		t.Errorf("username = %q", got)
+	}
+	if got := m.Password(); got != "" {
+		t.Errorf("password = %q, want empty", got)
+	}
+}
+
 func TestLoginFailureWithMockServer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid credentials", http.StatusUnauthorized)
@@ -348,11 +391,11 @@ func TestLoginFailureWithUnreachableServer(t *testing.T) {
 
 // ---------- View rendering ----------
 
-func TestViewRendersThreeInputFields(t *testing.T) {
+func TestViewRendersInputFields(t *testing.T) {
 	m := newTestModel()
 	v := m.View()
 
-	for _, label := range []string{"Server URL", "Username", "Password"} {
+	for _, label := range []string{"Server URL", "Fallback URLs", "Username", "Password"} {
 		if !strings.Contains(v, label) {
 			t.Errorf("expected view to contain label %q", label)
 		}

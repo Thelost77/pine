@@ -107,8 +107,8 @@ func TestOpen_ClearsObfuscatedAccountTokens(t *testing.T) {
 }
 
 // TestOpen_MigratesLegacySchema verifies that Open updates the database of
-// an old pine: its accounts table has the column token_encrypted, and its
-// sessions table has no column episode_id.
+// an old pine: its accounts table has the column token_encrypted and no column
+// fallback_urls, and its sessions table has no column episode_id.
 func TestOpen_MigratesLegacySchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 	legacy, err := sql.Open("sqlite", path)
@@ -136,8 +136,12 @@ func TestOpen_MigratesLegacySchema(t *testing.T) {
 	defer func() { _ = store.Close() }()
 
 	account, err := store.GetDefaultAccount()
-	if err != nil || account.ID != "a1" || account.Token != "tok" {
-		t.Fatalf("GetDefaultAccount() = %+v, %v; want a1 with the token tok", account, err)
+	if err != nil || account.ID != "a1" || account.Token != "tok" || account.FallbackURLs != nil {
+		t.Fatalf("GetDefaultAccount() = %+v, %v; want a1 with the token tok and no fallback URLs", account, err)
+	}
+	account.FallbackURLs = []string{"http://lan:13378"}
+	if err := store.SaveAccount(account); err != nil {
+		t.Fatalf("SaveAccount() with fallback URLs error: %v", err)
 	}
 	last, err := store.GetLastSession()
 	if err != nil || last.ItemID != "item-1" || last.EpisodeID != "" {

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Thelost77/pine/internal/spruce/buildinfo"
@@ -369,5 +372,67 @@ func TestClient_UpdateItemSendsArtistItems(t *testing.T) {
 	want := []any{map[string]any{"Name": "New A"}, map[string]any{"Name": "New B"}}
 	if !reflect.DeepEqual(posted["ArtistItems"], want) {
 		t.Fatalf("ArtistItems = %#v, want %#v", posted["ArtistItems"], want)
+	}
+}
+
+// closedAddress returns the address of a port with no server, so that a
+// connection to it does not open.
+func closedAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := "http://" + listener.Addr().String()
+	_ = listener.Close()
+	return address
+}
+
+func TestFallback_DialError(t *testing.T) {
+	var gotBody string
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		gotBody = string(body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer fallback.Close()
+
+	c := NewClient(closedAddress(t), "tok", "usr", "device", "device-id", fallback.URL)
+	if _, err := c.do(context.Background(), http.MethodPost, "/Sessions/Playing", map[string]string{"key": "value"}); err != nil {
+		t.Fatalf("do() returned error: %v", err)
+	}
+	if gotBody != `{"key":"value"}` {
+		t.Errorf("fallback got body %q, want %q", gotBody, `{"key":"value"}`)
+	}
+	if got := c.BaseURL(); got != fallback.URL {
+		t.Errorf("BaseURL() = %q, want the fallback %q", got, fallback.URL)
+	}
+	if got := c.StreamURL("item", "session"); !strings.HasPrefix(got, fallback.URL+"/Audio/item/stream?") {
+		t.Errorf("StreamURL() = %q, want the fallback address", got)
+	}
+}
+
+func TestFallback_NotOnHTTPStatus(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer primary.Close()
+	var fallbackRequests atomic.Int32
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackRequests.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer fallback.Close()
+
+	c := NewClient(primary.URL, "tok", "usr", "device", "device-id", fallback.URL)
+	_, err := c.do(context.Background(), http.MethodGet, "/Users/usr", nil)
+	if !IsHTTPStatus(err, http.StatusUnauthorized) {
+		t.Fatalf("do() error = %v, want status 401", err)
+	}
+	if got := fallbackRequests.Load(); got != 0 {
+		t.Errorf("fallback got %d requests, want 0", got)
+	}
+	if got := c.BaseURL(); got != primary.URL {
+		t.Errorf("BaseURL() = %q, want %q", got, primary.URL)
 	}
 }

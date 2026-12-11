@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,7 @@ func TestE2E_LoginToHome(t *testing.T) {
 
 	// Type credentials into the login form
 	m = e2eTypeString(m, srv.URL)
+	m, _ = e2ePressSpecial(m, tea.KeyTab) // the optional fallback URLs
 	m, _ = e2ePressSpecial(m, tea.KeyTab)
 	m = e2eTypeString(m, "alice")
 	m, _ = e2ePressSpecial(m, tea.KeyTab)
@@ -98,6 +100,7 @@ func TestE2E_LoginFailure(t *testing.T) {
 
 	// Type an invalid server URL
 	m = e2eTypeString(m, "http://127.0.0.1:1")
+	m, _ = e2ePressSpecial(m, tea.KeyTab) // the optional fallback URLs
 	m, _ = e2ePressSpecial(m, tea.KeyTab)
 	m = e2eTypeString(m, "alice")
 	m, _ = e2ePressSpecial(m, tea.KeyTab)
@@ -1135,6 +1138,47 @@ func TestE2E_401Redirect(t *testing.T) {
 	assertBackStack(t, m, []Screen{})
 }
 
+// TestE2E_LogOutFromPalette verifies that Log Out stops the playback, deletes
+// the saved token, keeps the addresses and the username of the account, and
+// opens the login screen filled with them.
+func TestE2E_LogOutFromPalette(t *testing.T) {
+	log := &apiLog{}
+	state := &e2eServerState{bookmarks: make(map[string][]abs.Bookmark)}
+	srv := newFullMockABSServer(log, state)
+	defer srv.Close()
+
+	m, store := newE2EModelWithDB(t, srv, &mockPlayer{})
+	m = e2eSetSize(m, 120, 40)
+	fallbacks := []string{"http://192.168.1.10:13378"}
+	if err := store.SaveAccount(db.Account{ID: srv.URL + "@alice", ServerURL: srv.URL, FallbackURLs: fallbacks, Username: "alice", Token: "jwt-token-e2e"}); err != nil {
+		t.Fatalf("SaveAccount() error: %v", err)
+	}
+	m = playBook(m)
+
+	res, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	m = res.(Model)
+	m = e2eTypeString(m, "log out")
+	m, _ = e2ePressSpecial(m, tea.KeyEnter)
+	m, cmd := e2ePressSpecial(m, tea.KeyEnter)
+	runCmdToEnd(cmd)
+
+	assertScreen(t, m, ScreenLogin)
+	if m.client != nil || m.isPlaying() {
+		t.Errorf("client = %v, playing = %v; want no client and no playback", m.client, m.isPlaying())
+	}
+	assertAPICallMade(t, log, "POST", "/api/session/sess-other/close")
+	account, err := store.GetDefaultAccount()
+	if err != nil {
+		t.Fatalf("GetDefaultAccount() error: %v", err)
+	}
+	if account.Token != "" || account.ServerURL != srv.URL || account.Username != "alice" || !slices.Equal(account.FallbackURLs, fallbacks) {
+		t.Errorf("account after Log Out = %+v; want no token and the same addresses and username", account)
+	}
+	if m.login.ServerURL() != srv.URL || m.login.FallbackURLs() != fallbacks[0] || m.login.Username() != "alice" {
+		t.Errorf("login form = %q, %q, %q; want the saved values", m.login.ServerURL(), m.login.FallbackURLs(), m.login.Username())
+	}
+}
+
 // ---------------------------------------------------------------------------
 // E2E: Error banner display and dismiss
 // ---------------------------------------------------------------------------
@@ -1334,14 +1378,19 @@ func TestE2E_SessionPersistence(t *testing.T) {
 
 	// Simulate login success — should save account to DB
 	_, _ = m.Update(login.LoginSuccessMsg{
-		Token:     "jwt-token-e2e",
-		ServerURL: srv.URL,
-		Username:  "alice",
+		Token:        "jwt-token-e2e",
+		ServerURL:    srv.URL,
+		FallbackURLs: []string{"http://192.168.1.10:13378"},
+		Username:     "alice",
 	})
 
 	// Verify account saved
-	if _, err := store.GetDefaultAccount(); err != nil {
-		t.Errorf("expected default account to be saved after login: %v", err)
+	account, err := store.GetDefaultAccount()
+	if err != nil {
+		t.Fatalf("expected default account to be saved after login: %v", err)
+	}
+	if want := []string{"http://192.168.1.10:13378"}; !slices.Equal(account.FallbackURLs, want) {
+		t.Errorf("saved fallback URLs = %q, want %q", account.FallbackURLs, want)
 	}
 }
 
@@ -1363,6 +1412,7 @@ func TestE2E_FullJourney(t *testing.T) {
 	assertScreen(t, m, ScreenLogin)
 
 	m = e2eTypeString(m, srv.URL)
+	m, _ = e2ePressSpecial(m, tea.KeyTab) // the optional fallback URLs
 	m, _ = e2ePressSpecial(m, tea.KeyTab)
 	m = e2eTypeString(m, "alice")
 	m, _ = e2ePressSpecial(m, tea.KeyTab)

@@ -2,8 +2,11 @@ package login
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Thelost77/pine/internal/spruce/jellyfin"
@@ -53,5 +56,56 @@ func TestLoginModel_UpdateAndLoginCmd(t *testing.T) {
 	v := m.View()
 	if v == "" {
 		t.Error("expected non-empty view")
+	}
+}
+
+// TestLoginUsesFallbackURL verifies that a login reaches the server through a
+// fallback address when the connection to the server address does not open,
+// and that a fallback address with no scheme gets http://.
+func TestLoginUsesFallbackURL(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(jellyfin.AuthResponse{User: jellyfin.User{ID: "usr-1"}, AccessToken: "tok-1"})
+	}))
+	defer server.Close()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	closedURL := "http://" + listener.Addr().String()
+	_ = listener.Close()
+
+	m := New(ui.DefaultStyles())
+	m.inputs[fieldServer].SetValue(closedURL)
+	m.inputs[fieldFallbacks].SetValue(" " + strings.TrimPrefix(server.URL, "http://") + " , ")
+	m.inputs[fieldUsername].SetValue("bob")
+	m.inputs[fieldPassword].SetValue("pass")
+	m.focused = fieldPassword
+
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	msg := cmd()
+	success, ok := msg.(LoginSuccessMsg)
+	if !ok {
+		t.Fatalf("expected LoginSuccessMsg, got %T: %+v", msg, msg)
+	}
+	if want := []string{server.URL}; !slices.Equal(success.FallbackURLs, want) {
+		t.Errorf("fallback URLs = %q, want %q", success.FallbackURLs, want)
+	}
+}
+
+func TestPrefillShowsSavedValues(t *testing.T) {
+	m := New(ui.DefaultStyles())
+	m.Prefill("http://jellyfin.example.ts.net:8096", []string{"http://192.168.1.10:8096"}, "bob")
+
+	if got := m.ServerURL(); got != "http://jellyfin.example.ts.net:8096" {
+		t.Errorf("server = %q", got)
+	}
+	if got := m.FallbackURLs(); got != "http://192.168.1.10:8096" {
+		t.Errorf("fallback URLs = %q", got)
+	}
+	if got := m.Username(); got != "bob" {
+		t.Errorf("username = %q", got)
+	}
+	if got := m.Password(); got != "" {
+		t.Errorf("password = %q, want empty", got)
 	}
 }

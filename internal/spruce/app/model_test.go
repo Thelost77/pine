@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -368,6 +369,61 @@ func TestInitWithSavedLoginFetchesLibrariesWithoutLoginScreen(t *testing.T) {
 	}
 }
 
+// isolateConfigDir makes config.ConfigDir a temporary directory. On macOS and
+// Windows, os.UserConfigDir does not read XDG_CONFIG_HOME.
+func isolateConfigDir(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("AppData", dir)
+}
+
+// closedAddress returns the address of a port with no server, so that a
+// connection to it does not open.
+func closedAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := "http://" + listener.Addr().String()
+	_ = listener.Close()
+	return address
+}
+
+func TestLoginSavesFallbackAddressesForTheNextStart(t *testing.T) {
+	isolateConfigDir(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(struct{ Items []jellyfin.Library }{
+			Items: []jellyfin.Library{{ID: "lib-1", Name: "Music", CollectionType: "music"}},
+		})
+	}))
+	defer server.Close()
+	closedURL := closedAddress(t)
+
+	cfg := config.Default()
+	m := New(&cfg, nil)
+	_, _ = m.Update(login.LoginSuccessMsg{Token: "tok-1", ServerURL: closedURL, FallbackURLs: []string{server.URL}, Username: "alice", UserID: "usr-1"})
+
+	reloaded, err := config.Load(filepath.Join(config.ConfigDir(), "config.toml"))
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if want := []string{server.URL}; !slices.Equal(reloaded.Server.FallbackAddresses, want) {
+		t.Fatalf("saved fallback addresses = %q, want %q", reloaded.Server.FallbackAddresses, want)
+	}
+
+	restarted := New(&reloaded, nil)
+	libsMsg, ok := restarted.Init()().(musicLibrariesLoadedMsg)
+	if !ok || libsMsg.err != nil {
+		t.Fatalf("expected libraries through the fallback address, got %+v", libsMsg)
+	}
+	if got := restarted.client.BaseURL(); got != server.URL {
+		t.Fatalf("BaseURL() = %q, want the fallback %q", got, server.URL)
+	}
+}
+
 func TestInitWithSavedLoginFallbackOn401(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", tmpDir)
@@ -501,6 +557,48 @@ func TestLibraryLoadUnauthorizedResetsPlaybackAndQueue(t *testing.T) {
 				t.Fatalf("expected preserved credentials, token=%q user=%q", m.cfg.Server.Token, m.cfg.Server.UserID)
 			}
 		})
+	}
+}
+
+// TestLogOutFromPalette verifies that Log Out stops the playback, deletes the
+// saved token, keeps the addresses and the username, and opens the login
+// screen filled with them.
+func TestLogOutFromPalette(t *testing.T) {
+	isolateConfigDir(t)
+	cfg := config.Default()
+	cfg.Server.Address = "http://jellyfin.example.ts.net:8096"
+	cfg.Server.FallbackAddresses = []string{"http://192.168.1.10:8096"}
+	cfg.Server.Username = "alice"
+	cfg.Server.Token = "tok-1"
+	cfg.Server.UserID = "usr-1"
+	m := New(&cfg, nil)
+	m.SetSize(80, 24)
+	m, _ = update(m, library.PlayTracksMsg{Tracks: []jellyfin.Track{{ID: "t-1", Name: "Track 1"}}, StartIndex: 0})
+	if !m.IsPlaying() {
+		t.Fatal("precondition: playback not active")
+	}
+
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyCtrlP})
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("log out")})
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = update(m, tea.KeyMsg{Type: tea.KeyEnter})
+
+	if m.screen != ScreenLogin || m.client != nil || m.IsPlaying() {
+		t.Fatalf("screen = %v, client = %v, playing = %v; want the login screen with no client and no playback", m.screen, m.client, m.IsPlaying())
+	}
+	reloaded, err := config.Load(filepath.Join(config.ConfigDir(), "config.toml"))
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	server := reloaded.Server
+	if server.Token != "" || server.UserID != "" {
+		t.Errorf("saved token = %q, user ID = %q; want both empty", server.Token, server.UserID)
+	}
+	if server.Address != cfg.Server.Address || server.Username != "alice" || !slices.Equal(server.FallbackAddresses, cfg.Server.FallbackAddresses) {
+		t.Errorf("saved server = %+v; want the same addresses and username", server)
+	}
+	if m.loginScreen.ServerURL() != cfg.Server.Address || m.loginScreen.FallbackURLs() != "http://192.168.1.10:8096" || m.loginScreen.Username() != "alice" {
+		t.Errorf("login form = %q, %q, %q; want the saved values", m.loginScreen.ServerURL(), m.loginScreen.FallbackURLs(), m.loginScreen.Username())
 	}
 }
 

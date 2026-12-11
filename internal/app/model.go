@@ -148,7 +148,7 @@ func NewWithPlayer(cfg config.Config, store *db.Store, client *cache.Client, cac
 	return Model{
 		screen:       initialScreen,
 		backStack:    nil,
-		login:        login.New(styles),
+		login:        newLoginScreen(styles, store),
 		home:         home.New(styles, client),
 		library:      library.New(styles, client, searchCache, "", nil),
 		searchCache:  searchCache,
@@ -401,15 +401,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				logger.Warn("failed to clear the cache at login", "err", err)
 			}
 		}
-		absClient := abs.NewClient(msg.ServerURL, msg.Token)
+		absClient := abs.NewClient(msg.ServerURL, msg.Token, msg.FallbackURLs...)
 		m.client = cache.NewClient(absClient, m.cacheStore)
 		if m.db != nil {
 			accountID := fmt.Sprintf("%s@%s", msg.ServerURL, msg.Username)
 			if err := m.db.SaveAccount(db.Account{
-				ID:        accountID,
-				ServerURL: msg.ServerURL,
-				Username:  msg.Username,
-				Token:     msg.Token,
+				ID:           accountID,
+				ServerURL:    msg.ServerURL,
+				FallbackURLs: msg.FallbackURLs,
+				Username:     msg.Username,
+				Token:        msg.Token,
 			}); err != nil {
 				logger.Warn("failed to save account", "err", err)
 			}
@@ -1171,15 +1172,36 @@ func isUnauthorized(err error) bool {
 }
 
 // checkUnauthorized checks if the error indicates a 401 response.
-// If so, it halts any active playback (stopping mpv, closing the session,
-// clearing the queue and sleep timer), resets the client, and redirects
-// to login.
+// If so, it opens the login screen with resetToLogin.
 // Returns the updated model and init command plus true if 401 was handled.
 func (m Model) checkUnauthorized(err error) (Model, tea.Cmd, bool) {
 	if !isUnauthorized(err) {
 		return m, nil, false
 	}
 	logger.Warn("401 unauthorized, redirecting to login")
+	m, cmd := m.resetToLogin()
+	return m, cmd, true
+}
+
+// logout deletes the saved token and opens the login screen. The account
+// keeps its addresses and username, which fill the login form.
+func (m Model) logout() (Model, tea.Cmd) {
+	logger.Info("logout")
+	if m.db != nil {
+		if account, err := m.db.GetDefaultAccount(); err == nil {
+			account.Token = ""
+			if err := m.db.SaveAccount(account); err != nil {
+				logger.Warn("failed to delete the token at logout", "err", err)
+			}
+		}
+	}
+	return m.resetToLogin()
+}
+
+// resetToLogin halts any active playback (stopping mpv, closing the session,
+// clearing the queue and sleep timer), resets the client, and opens the login
+// screen.
+func (m Model) resetToLogin() (Model, tea.Cmd) {
 	var stopCmd tea.Cmd
 	if m.isPlaying() {
 		m, stopCmd = m.stopPlayback()
@@ -1190,10 +1212,23 @@ func (m Model) checkUnauthorized(err error) (Model, tea.Cmd, bool) {
 	m.searchCache = search.NewCache(nil, nil)
 	m.screen = ScreenLogin
 	m.backStack = nil
-	m.login = login.New(m.styles)
+	m.login = newLoginScreen(m.styles, m.db)
 	initCmd := m.login.Init()
 	m.propagateSize()
-	return m, tea.Batch(stopCmd, initCmd), true
+	return m, tea.Batch(stopCmd, initCmd)
+}
+
+// newLoginScreen returns the login screen, filled with the addresses and the
+// username of the saved account.
+func newLoginScreen(styles ui.Styles, store *db.Store) login.Model {
+	screen := login.New(styles)
+	if store == nil {
+		return screen
+	}
+	if account, err := store.GetDefaultAccount(); err == nil {
+		screen.Prefill(account.ServerURL, account.FallbackURLs, account.Username)
+	}
+	return screen
 }
 
 // openGlobalPalette opens the palette. The search of the palette answers only
@@ -1355,6 +1390,8 @@ func (m Model) buildStaticPaletteItems() (player, nav []components.PaletteItem) 
 		components.PaletteItem{Label: "Library", IsHeader: true},
 		components.PaletteItem{Label: scanLabel, Action: components.ActionScanLibrary},
 		components.PaletteItem{Label: "Refresh", Action: components.ActionRefresh},
+		components.PaletteItem{Label: "Account", IsHeader: true},
+		components.PaletteItem{Label: "Log Out", Action: components.ActionLogout},
 	)
 
 	if !m.isPlaying() {
@@ -1449,6 +1486,8 @@ type PaletteContextProvider interface {
 
 func (m Model) handlePaletteAction(action components.PaletteAction, payload, libraryID, itemID string, data any) (Model, tea.Cmd) {
 	switch action {
+	case components.ActionLogout:
+		return m.logout()
 	case components.ActionGoHome:
 		return m.navigate(ScreenHome)
 	case components.ActionGoLibrary:

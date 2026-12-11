@@ -67,6 +67,7 @@ const (
 	ActionShowSessions
 	ActionScanLibrary
 	ActionRefresh
+	ActionLogout
 )
 
 type PaletteItem struct {

@@ -2,6 +2,7 @@ package db
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -130,5 +131,22 @@ func TestSaveAccount_DeletesOtherAccounts(t *testing.T) {
 	got, err := s.GetDefaultAccount()
 	if err != nil || got.ID != "a2" {
 		t.Fatalf("GetDefaultAccount() = %+v, %v; want a2", got, err)
+	}
+}
+
+func TestSaveAccount_FallbackURLs(t *testing.T) {
+	s := openTestStore(t)
+
+	want := []string{"http://192.168.1.10:13378", "http://nas.local:13378"}
+	if err := s.SaveAccount(Account{ID: "a1", ServerURL: "https://abs.example.ts.net", FallbackURLs: want, Username: "u", Token: "t"}); err != nil {
+		t.Fatalf("SaveAccount() error: %v", err)
+	}
+
+	got, err := s.GetDefaultAccount()
+	if err != nil {
+		t.Fatalf("GetDefaultAccount() error: %v", err)
+	}
+	if !slices.Equal(got.FallbackURLs, want) {
+		t.Errorf("FallbackURLs = %q, want %q", got.FallbackURLs, want)
 	}
 }

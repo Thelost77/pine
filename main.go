@@ -60,7 +60,7 @@ func main() {
 
 	var absClient *abs.Client
 	if acct, err := store.GetDefaultAccount(); err == nil && acct.Token != "" {
-		absClient = abs.NewClient(acct.ServerURL, acct.Token)
+		absClient = abs.NewClient(acct.ServerURL, acct.Token, acct.FallbackURLs...)
 	}
 	cacheStore := cache.NewStore(store)
 	var cachedClient *cache.Client
