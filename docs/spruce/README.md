@@ -210,7 +210,7 @@ Commit the notes and all release changes. Push them to `main`. Then use the
 release script:
 
 ```sh
-./scripts/release.sh v0.13.0
+./scripts/release.sh v0.13.1
 ```
 
 The script verifies the repository, creates and pushes the exact annotated tag,
