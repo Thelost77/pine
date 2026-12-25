@@ -138,7 +138,7 @@ TOML config with defaults. Theme (Everforest Dark palette), player (speed, seek)
 
 ### UI (internal/ui/, shared)
 
-Styles from theme config. Format helpers (timestamps, durations). `RunProgram` runs a Bubble Tea program and quits it at SIGHUP. Components: HelpOverlay (the app supplies the groups), ErrorBanner (5s auto-dismiss), ConfirmOverlay, CommandPalette, and the filter, flash, and skeleton helpers.
+Styles from theme config. Format helpers (timestamps, durations). `FoldDiacritics` removes diacritics, so that a search for `lodz` finds `Łódź`. Each search and each list filter uses it: `components.UnicodeFilter` for a list, `components.FuzzyFind` for a palette, and `normalizeSearchText` for the search cache of pine. `RunProgram` runs a Bubble Tea program and quits it at SIGHUP. Components: HelpOverlay (the app supplies the groups), ErrorBanner (5s auto-dismiss), ConfirmOverlay, CommandPalette, and the filter, flash, and skeleton helpers.
 
 ## Key Patterns to Follow
 

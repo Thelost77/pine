@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/sahilm/fuzzy"
 )
 
 const (
@@ -557,7 +556,7 @@ func matchQuery(label, query string) bool {
 	if query == "" {
 		return true
 	}
-	return len(fuzzy.Find(query, []string{label})) > 0
+	return len(FuzzyFind(query, []string{label})) > 0
 }
 
 func ansiTruncate(s string, maxWidth int, ellipsis string) string {

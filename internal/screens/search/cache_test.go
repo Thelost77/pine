@@ -299,6 +299,47 @@ func TestCacheBookSearchUsesFuzzyFallback(t *testing.T) {
 	}
 }
 
+func TestCacheSearchIgnoresDiacritics(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/libraries/lib-a/series" {
+			_, _ = w.Write([]byte(`{"results":[],"total":0,"limit":100,"page":0}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"results":[
+				{"id":"book-001","libraryId":"lib-a","mediaType":"book","media":{"metadata":{"title":"Łódź","authorName":"Józef Żółty","duration":3600}}},
+				{"id":"book-002","libraryId":"lib-a","mediaType":"book","media":{"metadata":{"title":"Solaris","authorName":"Stanisław Lem","duration":4200}}}
+			],
+			"total":2,
+			"limit":100,
+			"page":0
+		}`))
+	}))
+	defer srv.Close()
+
+	cache := NewCache(cache.NewClient(abs.NewClient(srv.URL, "tok"), nil), nil)
+	if err := cache.Prepare(context.Background(), "lib-a", "book"); err != nil {
+		t.Fatalf("Prepare() error: %v", err)
+	}
+
+	for query, want := range map[string]string{
+		"lodz":         "Łódź",
+		"łódź":         "Łódź",
+		"jozef zolty":  "Łódź",
+		"stanislaw":    "Solaris",
+		"stanisław le": "Solaris",
+	} {
+		results, err := cache.Search(context.Background(), "lib-a", "book", query)
+		if err != nil {
+			t.Fatalf("Search(%q) error: %v", query, err)
+		}
+		if len(results) != 1 || results[0].Media.Metadata.Title != want {
+			t.Errorf("Search(%q) = %+v, want only %q", query, results, want)
+		}
+	}
+}
+
 func TestNormalizeSearchText(t *testing.T) {
 	got := normalizeSearchText("$100M+ Advice That'll Piss Off Every Business Guru (ft. DHH) [9xOaqIkaBZQ]")
 	want := "100m advice that ll piss off every business guru ft dhh 9xoaqikabzq"

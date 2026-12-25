@@ -191,6 +191,7 @@ func New(styles ui.Styles, client *cache.Client) Model {
 	l.Title = "Continue Listening"
 	l.SetShowStatusBar(false)
 	l.SetFilteringEnabled(true)
+	l.Filter = components.UnicodeFilter
 	l.SetShowHelp(false)
 	l.DisableQuitKeybindings()
 	l.SetItems(buildSkeletonRows(styles))

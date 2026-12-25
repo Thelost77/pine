@@ -432,6 +432,7 @@ func TestMatchQuery(t *testing.T) {
 		{"Sleep Timer: 15m", "15", true},
 		{"Play / Pause", "pp", true},
 		{"Play / Pause", "/", true},
+		{"Książki", "ksiazki", true},
 		{"", "test", false},
 		{"Test", "", true},
 	}

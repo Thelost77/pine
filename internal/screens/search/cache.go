@@ -13,6 +13,7 @@ import (
 	"github.com/Thelost77/pine/internal/abs"
 	"github.com/Thelost77/pine/internal/cache"
 	"github.com/Thelost77/pine/internal/logger"
+	"github.com/Thelost77/pine/internal/ui"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/sahilm/fuzzy"
 )
@@ -840,7 +841,7 @@ func normalizeQuery(query string) string {
 func normalizeSearchText(text string) string {
 	var builder strings.Builder
 	lastWasSpace := true
-	for _, r := range strings.ToLower(text) {
+	for _, r := range strings.ToLower(ui.FoldDiacritics(text)) {
 		switch {
 		case unicode.IsLetter(r), unicode.IsDigit(r):
 			builder.WriteRune(r)

@@ -9,6 +9,7 @@ import (
 	"github.com/Thelost77/pine/internal/abs"
 	"github.com/Thelost77/pine/internal/cache"
 	"github.com/Thelost77/pine/internal/ui"
+	"github.com/Thelost77/pine/internal/ui/components"
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
@@ -100,6 +101,7 @@ func New(styles ui.Styles, client *cache.Client, target Target, deviceID string)
 	l.SetShowStatusBar(false)
 	l.SetStatusBarItemName("session", "sessions")
 	l.SetFilteringEnabled(true)
+	l.Filter = components.UnicodeFilter
 	l.SetShowHelp(false)
 	l.DisableQuitKeybindings()
 	l.SetItems(buildSkeletonRows(styles))

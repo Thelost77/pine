@@ -15,7 +15,6 @@ import (
 	"github.com/Thelost77/pine/internal/spruce/screens/queue"
 	"github.com/Thelost77/pine/internal/ui/components"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/sahilm/fuzzy"
 )
 
 func (m *Model) openCommandPalette() {
@@ -171,7 +170,7 @@ func (m *Model) contentSearchFunc() components.SearchFunc {
 			texts = append(texts, label)
 		}
 
-		matches := fuzzy.Find(query, texts)
+		matches := components.FuzzyFind(query, texts)
 		results := make([]components.PaletteItem, len(matches))
 		for i, match := range matches {
 			results[i] = candidates[match.Index]

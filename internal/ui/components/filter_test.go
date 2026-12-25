@@ -1,6 +1,7 @@
 package components
 
 import (
+	"maps"
 	"slices"
 	"testing"
 )
@@ -20,5 +21,24 @@ func TestUnicodeFilterReturnsRuneIndexes(t *testing.T) {
 	}
 	if !slices.Equal(matched, []rune("rock")) {
 		t.Fatalf("highlighted runes = %q, want %q; indexes = %v", string(matched), "rock", ranks[0].MatchedIndexes)
+	}
+}
+
+func TestUnicodeFilterIgnoresDiacritics(t *testing.T) {
+	const decomposed = "Z\u0307o\u0301łty Rower"
+	targets := []string{"Mały Żółty Rower", "Czerwony Rower", "Zolty Rower", decomposed}
+
+	for _, term := range []string{"zolty", "żółty"} {
+		highlighted := map[int]string{}
+		for _, rank := range UnicodeFilter(term, targets) {
+			target := []rune(targets[rank.Index])
+			for _, index := range rank.MatchedIndexes {
+				highlighted[rank.Index] += string(target[index])
+			}
+		}
+		want := map[int]string{0: "Żółty", 2: "Zolty", 3: "Zołty"}
+		if !maps.Equal(highlighted, want) {
+			t.Errorf("UnicodeFilter(%q) highlights %v, want %v", term, highlighted, want)
+		}
 	}
 }

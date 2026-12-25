@@ -12,6 +12,7 @@ import (
 	"github.com/Thelost77/pine/internal/cache"
 	"github.com/Thelost77/pine/internal/screens/search"
 	"github.com/Thelost77/pine/internal/ui"
+	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -1013,5 +1014,19 @@ func TestNextLibTriggersPrebuild(t *testing.T) {
 	}
 	if !gotPrewarmDoneMsg {
 		t.Error("expected CacheReadyMsg from batch")
+	}
+}
+
+func TestLibraryFilterIgnoresDiacritics(t *testing.T) {
+	m := newTestModelNoClient()
+	m.list.SetItems([]list.Item{
+		ListItem{Item: abs.LibraryItem{ID: "1", Media: abs.Media{Metadata: abs.MediaMetadata{Title: "Łódź"}}}},
+		ListItem{Item: abs.LibraryItem{ID: "2", Media: abs.Media{Metadata: abs.MediaMetadata{Title: "Solaris"}}}},
+	})
+	m.list.SetFilterText("lodz")
+
+	visible := m.list.VisibleItems()
+	if len(visible) != 1 || visible[0].(ListItem).Item.ID != "1" {
+		t.Fatalf("visible items for lodz = %+v, want only Łódź", visible)
 	}
 }

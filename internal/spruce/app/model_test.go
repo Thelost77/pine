@@ -1358,6 +1358,20 @@ func TestPaletteQueueResultJumpsToTheQueuedTrack(t *testing.T) {
 	}
 }
 
+func TestPaletteSearchIgnoresDiacritics(t *testing.T) {
+	m := New(nil, nil)
+	m.SetSize(80, 24)
+	m.tracks = []jellyfin.Track{
+		{ID: "t-1", Name: "Airbag"},
+		{ID: "t-2", Name: "Żółty"},
+	}
+
+	results := m.contentSearchFunc()("zolty")
+	if len(results) != 1 || results[0].ItemID != "t-2" {
+		t.Fatalf("results for zolty = %+v, want only the track Żółty", results)
+	}
+}
+
 func TestAlbumMetadataSaveUpdatesTheAlbumList(t *testing.T) {
 	m := New(nil, nil)
 	m.SetSize(80, 24)

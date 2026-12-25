@@ -95,6 +95,7 @@ func New(styles ui.Styles, client *cache.Client, libraryID, libraryName string) 
 	}
 	l.SetShowStatusBar(true)
 	l.SetFilteringEnabled(true)
+	l.Filter = components.UnicodeFilter
 	l.SetShowHelp(false)
 	l.DisableQuitKeybindings()
 

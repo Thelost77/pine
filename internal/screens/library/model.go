@@ -153,6 +153,7 @@ func New(styles ui.Styles, client *cache.Client, searchCache *search.Cache, libr
 	l.Title = "Library"
 	l.SetShowStatusBar(true)
 	l.SetFilteringEnabled(true)
+	l.Filter = components.UnicodeFilter
 	l.SetShowHelp(false)
 	l.DisableQuitKeybindings()
 	l.SetItems(buildSkeletonRows(styles))
